@@ -8,6 +8,7 @@ use pyo3::prelude::*;
 use wide::f64x4;
 
 use crate::coefficients::{self, Boundary};
+use crate::grid::UniformGrid;
 use crate::integral::IntegralAxis;
 use crate::kernels::{self, ColumnTable};
 
@@ -16,14 +17,12 @@ use crate::kernels::{self, ColumnTable};
 pub struct Interpolant1D {
     /// The data values extended by eqs − 1 ghost values beyond each boundary
     coefs: Vec<f64>,
-    /// Position of the first extended knot, and the grid spacing
+    /// The grid of the data; points outside it are rejected
+    grid: UniformGrid,
+    /// Position of the first extended knot
     x0: f64,
-    h: f64,
     /// Stencil half-width of the kernel
     eqs: usize,
-    /// The data range; points outside it are rejected
-    x_first: f64,
-    x_last: f64,
     /// Nearest neighbour (:a0), which needs no weight tables
     nearest: bool,
     /// Number of stencil columns K of the kernel (2·eqs)
@@ -47,9 +46,11 @@ pub struct Interpolant1D {
 impl Interpolant1D {
     /// Construct from uniform knots `x`, data `values`, a kernel name, the two boundary conditions
     /// and the derivative order: 0 for values, positive for derivatives, −m for the m-fold integral
-    /// (anchored at zero, with all lower integrals, at the first knot). `#[new]` makes this the
-    /// Python constructor.
+    /// (anchored at zero, with all lower integrals, at the first knot). `precision` is the relative
+    /// rounding of the type the knots were given in, double precision if left out. `#[new]` makes
+    /// this the Python constructor.
     #[new]
+    #[pyo3(signature = (x, values, kernel, bc_left, bc_right, derivative, precision=f64::EPSILON))]
     fn new(
         x: PyReadonlyArray1<'_, f64>,
         values: PyReadonlyArray1<'_, f64>,
@@ -57,34 +58,20 @@ impl Interpolant1D {
         bc_left: &str,
         bc_right: &str,
         derivative: i32,
+        precision: f64,
     ) -> PyResult<Self> {
         let x = x.as_slice()?;
         let values = values.as_slice()?;
-        let n = x.len();
-        if n < 2 || values.len() != n {
-            return Err(PyValueError::new_err(
-                "need at least 2 knots, and as many values as knots",
-            ));
+        if values.len() != x.len() {
+            return Err(PyValueError::new_err(format!(
+                "{} knots for {} values",
+                x.len(),
+                values.len()
+            )));
         }
-
-        // Every knot must be a finite number: a NaN would slip through the checks below, since
-        // every comparison with NaN is false
-        if x.iter().any(|xk| !xk.is_finite()) {
-            return Err(PyValueError::new_err(
-                "knots must be finite numbers (no NaN or infinity)",
-            ));
-        }
-
-        // Grid spacing from the full span, and a check that the knots are uniform
-        let h = (x[n - 1] - x[0]) / (n - 1) as f64;
-        if !(h > 0.0) {
-            return Err(PyValueError::new_err("knots must be increasing"));
-        }
-        for (k, &xk) in x.iter().enumerate() {
-            if (xk - (x[0] + k as f64 * h)).abs() > 1e-8 * h {
-                return Err(PyValueError::new_err("knots must be uniformly spaced"));
-            }
-        }
+        // The grid, after checking that the knots are finite, increasing and uniform
+        let grid = UniformGrid::new(x, precision).map_err(|e| PyValueError::new_err(e))?;
+        let h = grid.h;
 
         // The order must be one the kernel provides: derivatives up to max_order, integrals up
         // to max_integral
@@ -137,11 +124,9 @@ impl Interpolant1D {
 
         Ok(Interpolant1D {
             coefs,
-            x0: x[0] - (eqs - 1) as f64 * h,
-            h,
+            grid,
+            x0: grid.first - (eqs - 1) as f64 * h,
             eqs,
-            x_first: x[0],
-            x_last: x[n - 1],
             nearest,
             columns,
             padded_rows,
@@ -298,10 +283,10 @@ impl Interpolant1D {
     /// Reject points outside the data range, like Julia's default `Throw` extrapolation
     #[inline]
     fn check_range(&self, x: f64) -> PyResult<()> {
-        if x < self.x_first || x > self.x_last {
+        if self.grid.is_outside(x) {
             return Err(PyValueError::new_err(format!(
                 "point {x} lies outside the data range [{}, {}]",
-                self.x_first, self.x_last
+                self.grid.first, self.grid.last
             )));
         }
         Ok(())
@@ -312,7 +297,7 @@ impl Interpolant1D {
     fn locate(&self, x: f64) -> (usize, f64) {
         let n_coefs = self.coefs.len();
         // position in index units; cell i (0-based), clamped so the stencil stays inside
-        let u = (x - self.x0) / self.h;
+        let u = (x - self.x0) / self.grid.h;
         let lowest = (self.eqs - 1) as isize;
         let highest = (n_coefs - self.eqs - 1) as isize;
         let i = (u.floor() as isize).clamp(lowest, highest) as usize;

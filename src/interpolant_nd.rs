@@ -8,6 +8,7 @@ use pyo3::prelude::*;
 use wide::f64x4;
 
 use crate::coefficients::{self, Boundary};
+use crate::grid::UniformGrid;
 use crate::integral::IntegralAxis;
 use crate::interpolant::{horner_weights, pad_rows};
 use crate::kernels;
@@ -17,12 +18,10 @@ const MAX_TAIL_BYTES: f64 = 2.0 * 1024.0 * 1024.0 * 1024.0;
 
 /// One axis of the grid, and the kernel data of this axis's order
 struct GridAxis {
-    /// Position of the first extended knot, and the grid spacing
+    /// The grid of the data along this axis; points outside it are rejected
+    grid: UniformGrid,
+    /// Position of the first extended knot
     x0: f64,
-    h: f64,
-    /// The data range along this axis; points outside it are rejected
-    x_first: f64,
-    x_last: f64,
     /// Number of extended coefficients along this axis (data plus ghost values)
     len: usize,
     /// Distance in the flat coefficient vector between neighbours along this axis
@@ -73,14 +72,17 @@ impl InterpolantND {
     /// Construct from one vector of uniform knots per axis, the N-D data `values`, a kernel name,
     /// one (left, right) pair of boundary conditions per axis, and one order per axis: 0 for
     /// values, positive for derivatives, −m for the m-fold integral (anchored at zero, with all
-    /// lower integrals, at the axis's first knot).
+    /// lower integrals, at the axis's first knot). `precisions` holds the relative rounding of the
+    /// type each axis's knots were given in, double precision if left out.
     #[new]
+    #[pyo3(signature = (knots, values, kernel, bcs, derivatives, precisions=None))]
     fn new(
         knots: Vec<PyReadonlyArray1<'_, f64>>,
         values: PyReadonlyArrayDyn<'_, f64>,
         kernel: &str,
         bcs: Vec<(String, String)>,
         derivatives: Vec<i32>,
+        precisions: Option<Vec<f64>>,
     ) -> PyResult<Self> {
         let values = values.as_array();
         let shape: Vec<usize> = values.shape().to_vec();
@@ -97,6 +99,13 @@ impl InterpolantND {
                 derivatives.len()
             )));
         }
+        let precisions = precisions.unwrap_or_else(|| vec![f64::EPSILON; n_dims]);
+        if precisions.len() != n_dims {
+            return Err(PyValueError::new_err(format!(
+                "{n_dims}-dimensional data need {n_dims} precisions, got {}",
+                precisions.len()
+            )));
+        }
 
         // The kernel: its highest derivative and integral orders, and its stencil half-width
         let max_order = kernels::max_derivative(kernel)
@@ -106,9 +115,8 @@ impl InterpolantND {
         let nearest = kernel == "a0";
         let eqs = coefficients::stencil_half_width(kernel).map_err(|e| PyValueError::new_err(e))?;
 
-        // Per axis: the grid (spacing and data range), and the table of its order or its
-        // integral data
-        let mut grid: Vec<(f64, f64, f64)> = Vec::with_capacity(n_dims); // (h, x_first, x_last)
+        // Per axis: the grid, and the table of its order or its integral data
+        let mut grids: Vec<UniformGrid> = Vec::with_capacity(n_dims);
         let mut tables: Vec<Vec<f64x4>> = Vec::with_capacity(n_dims);
         let mut integrals: Vec<Option<IntegralAxis>> = Vec::with_capacity(n_dims);
         let mut columns = 2; // nearest neighbour: one coefficient on each side
@@ -121,8 +129,9 @@ impl InterpolantND {
                     shape[d]
                 )));
             }
-            let h = uniform_spacing(x, d)?;
-            grid.push((h, x[0], x[x.len() - 1]));
+            let grid = UniformGrid::new(x, precisions[d])
+                .map_err(|e| PyValueError::new_err(format!("axis {d}: {e}")))?;
+            grids.push(grid);
 
             let order = derivatives[d];
             if order > max_order {
@@ -180,11 +189,11 @@ impl InterpolantND {
 
         // Per axis: d/dx = (1/h)·d/du, with the columns functions of tau = 1 − t, hence (−1/h)^q;
         // ∫ dx = h·∫ du, once per integral order
-        let scale: f64 = grid
+        let scale: f64 = grids
             .iter()
             .zip(&derivatives)
-            .map(|(&(h, _, _), &order)| {
-                if order < 0 { h.powi(-order) } else { (-1.0 / h).powi(order) }
+            .map(|(grid, &order)| {
+                if order < 0 { grid.h.powi(-order) } else { (-1.0 / grid.h).powi(order) }
             })
             .product();
 
@@ -193,12 +202,10 @@ impl InterpolantND {
             .zip(integrals)
             .enumerate()
             .map(|(d, (padded_rows, integral))| {
-                let (h, x_first, x_last) = grid[d];
+                let grid = grids[d];
                 GridAxis {
-                    x0: x_first - (eqs - 1) as f64 * h,
-                    h,
-                    x_first,
-                    x_last,
+                    grid,
+                    x0: grid.first - (eqs - 1) as f64 * grid.h,
                     len: lens[d],
                     stride: strides[d],
                     padded_rows,
@@ -537,43 +544,13 @@ fn fill_powers(region: &Region, axes: &[GridAxis], ts: &[f64], powers: &mut [f64
     }
 }
 
-/// The spacing of uniform knots along `axis`, with checks that they are finite, increase and are
-/// uniform
-fn uniform_spacing(x: &[f64], axis: usize) -> PyResult<f64> {
-    let n = x.len();
-    if n < 2 {
-        return Err(PyValueError::new_err(format!("axis {axis}: need at least 2 knots")));
-    }
-    // every knot must be a finite number: a NaN would slip through the checks below, since
-    // every comparison with NaN is false
-    if x.iter().any(|xk| !xk.is_finite()) {
-        return Err(PyValueError::new_err(format!(
-            "axis {axis}: knots must be finite numbers (no NaN or infinity)"
-        )));
-    }
-
-    // grid spacing from the full span
-    let h = (x[n - 1] - x[0]) / (n - 1) as f64;
-    if !(h > 0.0) {
-        return Err(PyValueError::new_err(format!("axis {axis}: knots must be increasing")));
-    }
-    for (k, &xk) in x.iter().enumerate() {
-        if (xk - (x[0] + k as f64 * h)).abs() > 1e-8 * h {
-            return Err(PyValueError::new_err(format!(
-                "axis {axis}: knots must be uniformly spaced"
-            )));
-        }
-    }
-    Ok(h)
-}
-
 /// Reject coordinates outside the data range, like Julia's default `Throw` extrapolation
 #[inline]
 fn check_range(axis: &GridAxis, d: usize, x: f64) -> PyResult<()> {
-    if x < axis.x_first || x > axis.x_last {
+    if axis.grid.is_outside(x) {
         return Err(PyValueError::new_err(format!(
             "coordinate {x} on axis {d} lies outside the data range [{}, {}]",
-            axis.x_first, axis.x_last
+            axis.grid.first, axis.grid.last
         )));
     }
     Ok(())
@@ -584,7 +561,7 @@ fn check_range(axis: &GridAxis, d: usize, x: f64) -> PyResult<()> {
 #[inline]
 fn locate(axis: &GridAxis, x: f64, eqs: usize) -> (usize, f64) {
     // position in index units; cell i (0-based), clamped so the stencil stays inside
-    let u = (x - axis.x0) / axis.h;
+    let u = (x - axis.x0) / axis.grid.h;
     let lowest = (eqs - 1) as isize;
     let highest = (axis.len - eqs - 1) as isize;
     let i = (u.floor() as isize).clamp(lowest, highest) as usize;

@@ -116,15 +116,28 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
 
     if n_dims == 1:
         # the 1D core, with its own specialized evaluator
-        x = np.ascontiguousarray(knots, dtype=np.float64)
+        x, precision = _knots_and_precision(knots)
         (bc_left, bc_right), = bcs
-        return Interpolation(Interpolant1D(x, values, kernel, bc_left, bc_right, orders[0]), 1)
+        core = Interpolant1D(x, values, kernel, bc_left, bc_right, orders[0], precision)
+        return Interpolation(core, 1)
 
     # N-D: one contiguous float64 knot array per axis
     if not isinstance(knots, (tuple, list)) or len(knots) != n_dims:
         raise ValueError(f"{n_dims}-dimensional data need a tuple of {n_dims} knot arrays")
-    knots = [np.ascontiguousarray(k, dtype=np.float64) for k in knots]
-    return Interpolation(InterpolantND(knots, values, kernel, bcs, orders), n_dims)
+    axes = [_knots_and_precision(k) for k in knots]
+    knots = [x for x, _ in axes]
+    precisions = [precision for _, precision in axes]
+    return Interpolation(InterpolantND(knots, values, kernel, bcs, orders, precisions), n_dims)
+
+
+def _knots_and_precision(knots):
+    # the knots of one axis as a contiguous float64 array, and the relative rounding of the type
+    # they were given in: knots in single precision are uniform only up to that rounding
+    knots = np.asarray(knots)
+    precision = np.finfo(np.float64).eps
+    if np.issubdtype(knots.dtype, np.floating):
+        precision = max(precision, np.finfo(knots.dtype).eps)
+    return np.ascontiguousarray(knots, dtype=np.float64), float(precision)
 
 
 def _default_kernel(n_dims):
