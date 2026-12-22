@@ -23,7 +23,7 @@ class Interpolation:
         if len(coords) != self._n_dims:
             raise TypeError(f"expected {self._n_dims} coordinates (one per axis), got {len(coords)}")
         # numbers, lists or arrays in float64, broadcast against each other to one common shape
-        arrays = np.broadcast_arrays(*[np.asarray(c, dtype=np.float64) for c in coords])
+        arrays = np.broadcast_arrays(*[_real_array(c, "coordinates") for c in coords])
         shape = arrays[0].shape
         if self._n_dims == 1:
             # the 1D core takes a flat, contiguous array of points
@@ -100,7 +100,8 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
     0.298216
     """
     # the data as a float64 array; its number of axes decides 1D or N-D
-    values = np.ascontiguousarray(values, dtype=np.float64)
+    hint = " (interpolate the real and the imaginary part separately)"
+    values = np.ascontiguousarray(_real_array(values, "values", hint))
     n_dims = values.ndim
     if n_dims == 0:
         raise ValueError("values must have at least one axis")
@@ -130,6 +131,15 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
     return Interpolation(InterpolantND(knots, values, kernel, bcs, orders, precisions), n_dims)
 
 
+def _real_array(data, name, hint=""):
+    # the data as a float64 array; complex data are refused, since converting them would drop the
+    # imaginary part
+    data = np.asarray(data)
+    if np.iscomplexobj(data):
+        raise TypeError(f"{name} must be real, got complex numbers{hint}")
+    return data.astype(np.float64, copy=False)
+
+
 def _knots_and_precision(knots):
     # the knots of one axis as a contiguous float64 array, and the relative rounding of the type
     # they were given in: knots in single precision are uniform only up to that rounding
@@ -137,7 +147,7 @@ def _knots_and_precision(knots):
     precision = np.finfo(np.float64).eps
     if np.issubdtype(knots.dtype, np.floating):
         precision = max(precision, np.finfo(knots.dtype).eps)
-    return np.ascontiguousarray(knots, dtype=np.float64), float(precision)
+    return np.ascontiguousarray(_real_array(knots, "knots")), float(precision)
 
 
 def _default_kernel(n_dims):

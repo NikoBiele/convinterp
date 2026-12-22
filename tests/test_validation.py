@@ -53,3 +53,29 @@ def test_quadratic_needs_three_values_nd():
     y = np.linspace(0.0, 1.0, 10)                            # ten on the second
     with pytest.raises(ValueError, match="needs 3 values"):
         convolution_interpolation((x, y), np.zeros((2, 10)), bc="quadratic")
+
+
+def test_complex_input_is_refused():
+    # complex values, knots and coordinates: an error, instead of a dropped imaginary part
+    x = np.linspace(0.0, 1.0, 20)
+    y = np.cos(x)
+    with pytest.raises(TypeError, match="values must be real"):
+        convolution_interpolation(x, np.exp(1j * x))
+    with pytest.raises(TypeError, match="values must be real"):
+        convolution_interpolation((x, x), np.zeros((20, 20), dtype=complex))
+    with pytest.raises(TypeError, match="knots must be real"):
+        convolution_interpolation(x + 0j, y)
+    itp = convolution_interpolation(x, y)
+    # as a number, in a list and in an array, also when the imaginary part is zero
+    for point in [0.5 + 0j, [0.1, 0.5 + 0.2j], x + 0j]:
+        with pytest.raises(TypeError, match="coordinates must be real"):
+            itp(point)
+
+
+def test_real_and_imaginary_parts():
+    # the way the error message suggests: two interpolants, added up to a complex result
+    x = np.linspace(0.0, 1.0, 20)
+    z = np.exp(1j * x)
+    real = convolution_interpolation(x, z.real)
+    imag = convolution_interpolation(x, z.imag)
+    assert real(0.33) + 1j * imag(0.33) == pytest.approx(np.exp(0.33j), abs=1e-8)
