@@ -3,6 +3,7 @@
 import numpy as np
 
 from ._core import Interpolant1D, InterpolantND, evaluate_polynomial
+from .extrapolation import RULES
 
 __all__ = ["convolution_interpolation", "Interpolation", "evaluate_polynomial"]
 
@@ -13,10 +14,13 @@ class Interpolation:
     Create one with `convolution_interpolation`.
     """
 
-    def __init__(self, core, n_dims):
+    def __init__(self, core, n_dims, extrap="throw"):
         # the compiled Rust interpolant that does the work, and its number of axes
         self._core = core
         self._n_dims = n_dims
+        # the function for points outside the grid (None: an error), and the grid it works on
+        self._rule = RULES[extrap]
+        self._grid = core.grid
 
     def __call__(self, *coords):
         # one coordinate per axis
@@ -25,18 +29,25 @@ class Interpolation:
         # numbers, lists or arrays in float64, broadcast against each other to one common shape
         arrays = np.broadcast_arrays(*[_real_array(c, "coordinates") for c in coords])
         shape = arrays[0].shape
-        if self._n_dims == 1:
-            # the 1D core takes a flat, contiguous array of points
-            values = self._core.evaluate(np.ascontiguousarray(arrays[0].ravel()))
+        points = [a.ravel() for a in arrays]
+        if self._rule is None:
+            values = self._evaluate(points)
         else:
-            # the N-D core takes one row per point: shape (number of points, number of axes)
-            values = self._core.evaluate(np.column_stack([a.ravel() for a in arrays]))
+            values = self._rule(self._evaluate, points, self._grid)
         # numbers in give a number out; arrays in give an array of the broadcast shape out
         return float(values[0]) if shape == () else values.reshape(shape)
 
+    def _evaluate(self, points):
+        # the interpolant inside its grid, at points given as one flat array per axis
+        if self._n_dims == 1:
+            # the 1D core takes a flat, contiguous array of points
+            return self._core.evaluate(np.ascontiguousarray(points[0]))
+        # the N-D core takes one row per point: shape (number of points, number of axes)
+        return self._core.evaluate(np.column_stack(points))
+
 
 def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivative=0,
-                              period=None):
+                              extrap="throw", period=None):
     """Interpolate data on a uniform grid in any number of dimensions, or differentiate or
     integrate it.
 
@@ -68,9 +79,17 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
         integrals up to order 2 for "a0" and "a1", 4 for "a3" to "a7", 6 for "b5" and 8 for
         "b7" to "b13". In N-D, integrals precompute tables of (Π_d (1 + m_d) − 1) times the size
         of the data, over the integral orders m_d; above 2 GiB a ValueError is raised.
+    extrap : str, default "throw"
+        What to return outside the grid: "throw" (a ValueError), "flat" (the value at the nearest
+        point of the grid), "line" (a straight line from there, with the slope of the
+        interpolant), "natural" (the data are first extended by the boundary condition, by one
+        cell for "a3" and up to eight for "b13", and continued as with "line" beyond that; no
+        integrals), or "periodic" (the data repeat, see `period`; no integrals). The rule doesn't
+        change the interpolant inside the grid: for a result that is smooth where the periods
+        meet, combine extrap="periodic" with bc="periodic".
     period : float, or sequence of (float or None), optional
-        The length after which periodic data repeat, in the units of the knots, for bc="periodic":
-        one length for every axis, or one per axis, with None for an axis without one. By default
+        The length after which periodic data repeat, in the units of the knots, for bc="periodic"
+        and extrap="periodic": one length for every axis, or one per axis, with None for an axis without one. By default
         the width of the data: they cover exactly one period, with the first value repeated as
         the last. A shorter period is for data that cover more than one period, not necessarily
         a whole number of them. It must be a whole number of grid spacings.
@@ -78,8 +97,8 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
     Returns
     -------
     Interpolation
-        Call it with one coordinate per axis, inside the data range: numbers, or arrays that
-        broadcast against each other.
+        Call it with one coordinate per axis: numbers, or arrays that broadcast against each
+        other. Outside the data range `extrap` decides what it returns.
 
     Example
     -------
@@ -121,25 +140,48 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
     if not isinstance(kernel, str):
         raise ValueError("one kernel name for all axes is supported (a kernel per axis: not yet)")
     bcs = _per_axis_bcs(bc, n_dims)
-    periods = _per_axis_periods(period, bcs)
+    periods = _per_axis_periods(period, bcs, extrap)
     orders = _per_axis_orders(derivative, n_dims)
+    _check_extrapolation(extrap, orders)
 
+    # one contiguous float64 knot array per axis
     if n_dims == 1:
-        # the 1D core, with its own specialized evaluator
-        x, precision = _knots_and_precision(knots)
-        (bc_left, bc_right), = bcs
-        core = Interpolant1D(x, values, kernel, bc_left, bc_right, orders[0], precision,
-                             periods[0])
-        return Interpolation(core, 1)
-
-    # N-D: one contiguous float64 knot array per axis
-    if not isinstance(knots, (tuple, list)) or len(knots) != n_dims:
+        knots = (knots,)
+    elif not isinstance(knots, (tuple, list)) or len(knots) != n_dims:
         raise ValueError(f"{n_dims}-dimensional data need a tuple of {n_dims} knot arrays")
     axes = [_knots_and_precision(k) for k in knots]
+
+    core = _build_core(axes, values, kernel, bcs, orders, periods)
+    if extrap == "natural":
+        # the extended data become data themselves, on a grid that is wider by the ghost values,
+        # with straight lines beyond its ends
+        extended = core.coefficients
+        axes = [_extended_axis(first, h, n, n_extended)
+                for (first, _, h, _), n, n_extended in zip(core.grid, values.shape,
+                                                           extended.shape)]
+        linear = [("linear", "linear")] * n_dims
+        core = _build_core(axes, extended, kernel, linear, orders, [None] * n_dims)
+    return Interpolation(core, n_dims, extrap)
+
+
+def _build_core(axes, values, kernel, bcs, orders, periods):
+    # the compiled interpolant; `axes` holds the knots of every axis and their precision
+    if values.ndim == 1:
+        # the 1D core, with its own specialized evaluator
+        (x, precision), = axes
+        (bc_left, bc_right), = bcs
+        return Interpolant1D(x, values, kernel, bc_left, bc_right, orders[0], precision,
+                             periods[0])
     knots = [x for x, _ in axes]
     precisions = [precision for _, precision in axes]
-    core = InterpolantND(knots, values, kernel, bcs, orders, precisions, periods)
-    return Interpolation(core, n_dims)
+    return InterpolantND(knots, values, kernel, bcs, orders, precisions, periods)
+
+
+def _extended_axis(first, h, n, n_extended):
+    # the knots of an axis with n knots, continued to n_extended knots, the same number on each
+    # side, and their precision
+    ghosts = (n_extended - n) // 2
+    return first + h * np.arange(-ghosts, n + ghosts), float(np.finfo(np.float64).eps)
 
 
 def _real_array(data, name, hint=""):
@@ -186,7 +228,22 @@ def _per_axis_bcs(bc, n_dims):
     raise ValueError(f"bc must be a name, a (left, right) pair, or {n_dims} such pairs")
 
 
-def _per_axis_periods(period, bcs):
+def _check_extrapolation(extrap, orders):
+    # a known rule, and one that integrals allow
+    if extrap not in RULES:
+        names = ", ".join(f'"{name}"' for name in RULES)
+        raise ValueError(f"unknown extrapolation {extrap!r} (expected one of {names})")
+    if any(order < 0 for order in orders):
+        if extrap == "periodic":
+            raise ValueError('integrals are not supported with extrap="periodic": an integral '
+                             'does not repeat. Inside the grid it can use bc="periodic"')
+        if extrap == "natural":
+            raise ValueError('integrals are not supported with extrap="natural": it extends the '
+                             'grid, and the integral would start at the end of the extended grid '
+                             'instead of at the first knot. Use extrap="line"')
+
+
+def _per_axis_periods(period, bcs, extrap):
     # one period or None for every axis, or one per axis
     n_dims = len(bcs)
     if period is None or np.ndim(period) == 0:
@@ -195,11 +252,11 @@ def _per_axis_periods(period, bcs):
         periods = list(period)
         if len(periods) != n_dims:
             raise ValueError(f"period must be one length, or {n_dims} (one per axis, or None)")
-    # a period needs a periodic axis
+    # a period needs something periodic to read it: the boundary or the extrapolation
     for axis, (length, pair) in enumerate(zip(periods, bcs)):
-        if length is not None and "periodic" not in pair:
+        if length is not None and "periodic" not in pair and extrap != "periodic":
             raise ValueError(f"a period is given for axis {axis}, which is not periodic: set "
-                             'bc="periodic" there')
+                             'bc="periodic" there, or extrap="periodic"')
     return [None if length is None else float(length) for length in periods]
 
 

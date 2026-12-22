@@ -73,8 +73,9 @@ impl Interpolant1D {
                 values.len()
             )));
         }
-        // The grid, after checking that the knots are finite, increasing and uniform
-        let grid = UniformGrid::new(x, precision).map_err(|e| PyValueError::new_err(e))?;
+        // The grid, after checking that the knots are finite, increasing and uniform, and that the
+        // period fits them
+        let grid = UniformGrid::new(x, precision, period).map_err(|e| PyValueError::new_err(e))?;
         let h = grid.h;
 
         // The order must be one the kernel provides: derivatives up to max_order, integrals up
@@ -110,8 +111,7 @@ impl Interpolant1D {
         };
 
         // The extended coefficients
-        let spacings = grid.period_in_spacings(period).map_err(|e| PyValueError::new_err(e))?;
-        let (left, right) = Boundary::parse_pair(bc_left, bc_right, spacings)
+        let (left, right) = Boundary::parse_pair(bc_left, bc_right, grid.period)
             .map_err(|e| PyValueError::new_err(e))?;
         let coefs = coefficients::extended_coefficients(values, kernel, left, right)
             .map_err(|e| PyValueError::new_err(e))?;
@@ -145,6 +145,19 @@ impl Interpolant1D {
             integral,
             tails,
         })
+    }
+
+    /// The grid, as a list with one (first knot, last knot, spacing, period) for its only axis.
+    /// `#[getter]` makes this a Python property.
+    #[getter]
+    fn grid(&self) -> Vec<(f64, f64, f64, f64)> {
+        vec![self.grid.summary()]
+    }
+
+    /// The data values extended by the ghost values beyond each boundary, as a new NumPy array
+    #[getter]
+    fn coefficients<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.coefs)
     }
 
     /// Evaluate at every point of the NumPy array `points`

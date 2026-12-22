@@ -2,7 +2,10 @@
 //! eager N-D evaluator), for values, derivatives and integrals, with an order per axis.
 
 use numpy::ndarray::ArrayView2;
-use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArrayDyn};
+use numpy::{
+    IntoPyArray, PyArray1, PyArrayDyn, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
+    PyReadonlyArrayDyn,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use wide::f64x4;
@@ -133,7 +136,7 @@ impl InterpolantND {
                     shape[d]
                 )));
             }
-            let grid = UniformGrid::new(x, precisions[d])
+            let grid = UniformGrid::new(x, precisions[d], periods[d])
                 .map_err(|e| PyValueError::new_err(format!("axis {d}: {e}")))?;
             grids.push(grid);
 
@@ -173,8 +176,7 @@ impl InterpolantND {
         for (d, (left, right)) in bcs.iter().enumerate() {
             // an error message that names the axis
             let on_axis = |e: String| PyValueError::new_err(format!("axis {d}: {e}"));
-            let spacings = grids[d].period_in_spacings(periods[d]).map_err(on_axis)?;
-            boundaries.push(Boundary::parse_pair(left, right, spacings).map_err(on_axis)?);
+            boundaries.push(Boundary::parse_pair(left, right, grids[d].period).map_err(on_axis)?);
         }
         let c = coefficients::extended_coefficients_nd(values.view(), kernel, &boundaries)
             .map_err(|e| PyValueError::new_err(e))?;
@@ -221,6 +223,21 @@ impl InterpolantND {
             .collect();
 
         Ok(InterpolantND { coefs, axes, eqs, nearest, columns, scale, regions })
+    }
+
+    /// The grid, as a list with (first knot, last knot, spacing, period) for every axis.
+    /// `#[getter]` makes this a Python property.
+    #[getter]
+    fn grid(&self) -> Vec<(f64, f64, f64, f64)> {
+        self.axes.iter().map(|axis| axis.grid.summary()).collect()
+    }
+
+    /// The data values extended by the ghost values beyond each boundary of every axis, as a new
+    /// NumPy array
+    #[getter]
+    fn coefficients<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
+        let shape: Vec<usize> = self.axes.iter().map(|axis| axis.len).collect();
+        PyArray1::from_slice(py, &self.coefs).reshape(shape)
     }
 
     /// Evaluate at every row of `points`, an array of shape (number of points, number of axes)

@@ -77,6 +77,20 @@ For periodic data, `bc="periodic"` keeps the kernel's full accuracy up to the en
 cover one period, with the first value repeated as the last. If they cover more than one period,
 give its length as `period`.
 
+## Outside the grid
+
+By default a point outside the grid is an error. `extrap` chooses another rule:
+
+| `extrap` | outside the grid |
+|---|---|
+| `"throw"` | a `ValueError` (the default) |
+| `"flat"` | the value at the nearest point of the grid |
+| `"line"` | a straight line, with the slope at the end of the grid |
+| `"natural"` | the polynomial extension of the data for a few cells, then a straight line |
+| `"periodic"` | the data repeat; combine it with `bc="periodic"` for a smooth result |
+
+Integrals work with `"throw"`, `"flat"` and `"line"`.
+
 ## Citing
 
 If you use convinterp in your work, please cite it:

@@ -14,6 +14,8 @@ pub struct UniformGrid {
     /// The spacing of the knots, and the number of spacings from the first knot to the last
     pub h: f64,
     pub spacings: usize,
+    /// The period of the data in grid spacings, read by periodic boundaries and extrapolation
+    pub period: usize,
     /// Points up to this distance outside the grid count as inside: they are there by rounding
     margin: f64,
 }
@@ -22,9 +24,13 @@ impl UniformGrid {
     /// The grid with the given knots, after checking that there are at least two, and that they
     /// are finite, increasing and uniformly spaced. `precision` is the relative rounding of the
     /// type the knots were given in (f64::EPSILON for double precision): knots that were rounded
-    /// to single precision are uniform only up to that rounding. Returns an error message if a
-    /// check fails.
-    pub fn new(knots: &[f64], precision: f64) -> Result<UniformGrid, String> {
+    /// to single precision are uniform only up to that rounding. `period` is the length after
+    /// which the data repeat, None for their width. Returns an error message if a check fails.
+    pub fn new(
+        knots: &[f64],
+        precision: f64,
+        period: Option<f64>,
+    ) -> Result<UniformGrid, String> {
         let n = knots.len();
         if n < 2 {
             return Err("need at least 2 knots".to_string());
@@ -57,16 +63,17 @@ impl UniformGrid {
                 return Err("knots must be uniformly spaced".to_string());
             }
         }
-        Ok(UniformGrid { first, last, h, spacings: n - 1, margin })
+        let mut grid = UniformGrid { first, last, h, spacings: n - 1, period: n - 1, margin };
+        if let Some(length) = period {
+            grid.period = grid.period_in_spacings(length)?;
+        }
+        Ok(grid)
     }
 
-    /// The period of the data as a number of grid spacings: `period` is its length in the units of
-    /// the knots, or None for the width of the data. Returns an error message unless it is a
-    /// whole number of spacings, to within rounding, and at most the width of the data.
-    pub fn period_in_spacings(&self, period: Option<f64>) -> Result<usize, String> {
-        let Some(period) = period else {
-            return Ok(self.spacings);
-        };
+    /// The period of the data as a number of grid spacings, from its length in the units of the
+    /// knots. Returns an error message unless it is a whole number of spacings, to within
+    /// rounding, and at most the width of the data.
+    fn period_in_spacings(&self, period: f64) -> Result<usize, String> {
         if !(period.is_finite() && period > 0.0) {
             return Err(format!("the period must be a positive length, got {period}"));
         }
@@ -90,6 +97,18 @@ impl UniformGrid {
             ));
         }
         Ok(count as usize)
+    }
+
+    /// The first knot, the last knot, the spacing and the length of the period: what extrapolation,
+    /// written in Python, needs to know about the grid
+    pub fn summary(&self) -> (f64, f64, f64, f64) {
+        // the width of the data as it is, not as a rounded multiple of the spacing
+        let period = if self.period == self.spacings {
+            self.last - self.first
+        } else {
+            self.period as f64 * self.h
+        };
+        (self.first, self.last, self.h, period)
     }
 
     /// Whether the point x lies outside the grid by more than rounding. False for NaN, so that a
