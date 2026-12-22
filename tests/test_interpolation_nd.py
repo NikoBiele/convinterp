@@ -5,7 +5,7 @@ from convinterp._core import InterpolantND   # the Rust class, tested directly u
 
 # Kernels and their highest derivative order (0 for :a0 and :a1)
 MAX_DERIVATIVE = {"a0": 0, "a1": 0, "a3": 1, "a4": 1, "a5": 1, "a7": 1,
-                  "b5": 3, "b7": 5, "b9": 6, "b11": 7, "b13": 7}
+                  "b5": 3, "b7": 5, "b9": 5, "b11": 5, "b13": 5}
 
 # Grids as (start, stop, number of knots) per axis, with a different length on every axis
 GRID_2D = [(0.0, 2.0, 17), (-1.0, 1.0, 13)]

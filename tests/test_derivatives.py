@@ -5,7 +5,7 @@ from convinterp import convolution_interpolation
 
 # The highest derivative order of each kernel with derivatives
 MAX_DERIVATIVE = {"a3": 1, "a4": 1, "a5": 1, "a7": 1,
-                  "b5": 3, "b7": 5, "b9": 6, "b11": 7, "b13": 7}
+                  "b5": 3, "b7": 5, "b9": 5, "b11": 5, "b13": 5}
 X = np.linspace(0.0, 2.0, 40)                 # uniform grid
 H = X[1] - X[0]                               # its spacing
 Y = np.sin(3.0 * X) + 0.5 * X                 # smooth data

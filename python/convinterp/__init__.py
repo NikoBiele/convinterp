@@ -62,7 +62,7 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
         along that axis, anchored at the axis's first knot: it is zero there, and so are all
         lower integrals. Orders can be mixed across axes, e.g. (-1, 1) integrates along the
         first axis and differentiates along the second. Derivatives are available up to order 1
-        for "a3" to "a7", 3 for "b5", 5 for "b7", 6 for "b9" and 7 for "b11" and "b13";
+        for "a3" to "a7", 3 for "b5" and 5 for "b7" to "b13";
         integrals up to order 2 for "a0" and "a1", 4 for "a3" to "a7", 6 for "b5" and 8 for
         "b7" to "b13". In N-D, integrals precompute tables of (Π_d (1 + m_d) − 1) times the size
         of the data, over the integral orders m_d; above 2 GiB a ValueError is raised.

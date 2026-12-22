@@ -65,7 +65,7 @@ print(itp2(xs, ys).shape)                               # (3, 4)
 | `"a0"` | nearest neighbour | none | 2 |
 | `"a1"` | linear | none | 2 |
 | `"a3"`, `"a4"`, `"a5"`, `"a7"` | cubic and higher | 1 | 4 |
-| `"b5"`, `"b7"`, `"b9"`, `"b11"`, `"b13"` | high order | 3 to 7 | 6 to 8 |
+| `"b5"`, `"b7"`, `"b9"`, `"b11"`, `"b13"` | high order | 3 to 5 | 6 to 8 |
 
 ## Boundary conditions
 

@@ -11,10 +11,9 @@
 using ConvolutionInterpolations
 const CI = ConvolutionInterpolations
 
-# Kernels with polynomial columns (:a0 is piecewise constant, handled separately in Rust), with the
-# highest derivative order the Julia package defines for each
-const MAX_DERIVATIVE = Dict(:a1 => 0, :a3 => 1, :a4 => 1, :a5 => 1, :a7 => 1,
-                            :b5 => 3, :b7 => 5, :b9 => 6, :b11 => 7, :b13 => 7)
+# The highest derivative order of every kernel on a uniform grid, as the Julia package defines it
+const MAX_DERIVATIVE = CI._max_derivative_uniform
+# Kernels with polynomial columns (:a0 is piecewise constant, handled separately in Rust)
 const KERNELS = (:a1, :a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11, :b13)
 # Kernels with ghost points (:a0 and :a1 have none) and their polynomial ghost matrices
 const GHOST_KERNELS = (:a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11, :b13)
