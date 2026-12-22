@@ -47,10 +47,13 @@ impl Interpolant1D {
     /// Construct from uniform knots `x`, data `values`, a kernel name, the two boundary conditions
     /// and the derivative order: 0 for values, positive for derivatives, −m for the m-fold integral
     /// (anchored at zero, with all lower integrals, at the first knot). `precision` is the relative
-    /// rounding of the type the knots were given in, double precision if left out. `#[new]` makes
+    /// rounding of the type the knots were given in, double precision if left out. `period` is the
+    /// length after which periodic data repeat, the width of the data if left out. `#[new]` makes
     /// this the Python constructor.
     #[new]
-    #[pyo3(signature = (x, values, kernel, bc_left, bc_right, derivative, precision=f64::EPSILON))]
+    #[pyo3(signature = (
+        x, values, kernel, bc_left, bc_right, derivative, precision=f64::EPSILON, period=None
+    ))]
     fn new(
         x: PyReadonlyArray1<'_, f64>,
         values: PyReadonlyArray1<'_, f64>,
@@ -59,6 +62,7 @@ impl Interpolant1D {
         bc_right: &str,
         derivative: i32,
         precision: f64,
+        period: Option<f64>,
     ) -> PyResult<Self> {
         let x = x.as_slice()?;
         let values = values.as_slice()?;
@@ -106,8 +110,9 @@ impl Interpolant1D {
         };
 
         // The extended coefficients
-        let left = Boundary::parse(bc_left).map_err(|e| PyValueError::new_err(e))?;
-        let right = Boundary::parse(bc_right).map_err(|e| PyValueError::new_err(e))?;
+        let spacings = grid.period_in_spacings(period).map_err(|e| PyValueError::new_err(e))?;
+        let (left, right) = Boundary::parse_pair(bc_left, bc_right, spacings)
+            .map_err(|e| PyValueError::new_err(e))?;
         let coefs = coefficients::extended_coefficients(values, kernel, left, right)
             .map_err(|e| PyValueError::new_err(e))?;
         let eqs = coefficients::stencil_half_width(kernel).map_err(|e| PyValueError::new_err(e))?;

@@ -35,7 +35,8 @@ class Interpolation:
         return float(values[0]) if shape == () else values.reshape(shape)
 
 
-def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivative=0):
+def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivative=0,
+                              period=None):
     """Interpolate data on a uniform grid in any number of dimensions, or differentiate or
     integrate it.
 
@@ -55,7 +56,8 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
     bc : str, (str, str), or sequence of (str, str), default "detect"
         Boundary conditions: one for every boundary, one (left, right) pair for every axis, or
         one (left, right) pair per axis. Each is "poly" (polynomial extrapolation), "linear",
-        "quadratic", or "detect" (polynomial where the data allow it, otherwise linear).
+        "quadratic", "detect" (polynomial where the data allow it, otherwise linear), or
+        "periodic" (the data repeat, see `period`; given for both ends of an axis).
     derivative : int or sequence of int, default 0
         Derivative order: one order for every axis, or one per axis. 0 is the interpolant
         itself, 1 its first derivative, and so on. A negative order −m is the m-fold integral
@@ -66,6 +68,12 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
         integrals up to order 2 for "a0" and "a1", 4 for "a3" to "a7", 6 for "b5" and 8 for
         "b7" to "b13". In N-D, integrals precompute tables of (Π_d (1 + m_d) − 1) times the size
         of the data, over the integral orders m_d; above 2 GiB a ValueError is raised.
+    period : float, or sequence of (float or None), optional
+        The length after which periodic data repeat, in the units of the knots, for bc="periodic":
+        one length for every axis, or one per axis, with None for an axis without one. By default
+        the width of the data: they cover exactly one period, with the first value repeated as
+        the last. A shorter period is for data that cover more than one period, not necessarily
+        a whole number of them. It must be a whole number of grid spacings.
 
     Returns
     -------
@@ -113,13 +121,15 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
     if not isinstance(kernel, str):
         raise ValueError("one kernel name for all axes is supported (a kernel per axis: not yet)")
     bcs = _per_axis_bcs(bc, n_dims)
+    periods = _per_axis_periods(period, bcs)
     orders = _per_axis_orders(derivative, n_dims)
 
     if n_dims == 1:
         # the 1D core, with its own specialized evaluator
         x, precision = _knots_and_precision(knots)
         (bc_left, bc_right), = bcs
-        core = Interpolant1D(x, values, kernel, bc_left, bc_right, orders[0], precision)
+        core = Interpolant1D(x, values, kernel, bc_left, bc_right, orders[0], precision,
+                             periods[0])
         return Interpolation(core, 1)
 
     # N-D: one contiguous float64 knot array per axis
@@ -128,7 +138,8 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
     axes = [_knots_and_precision(k) for k in knots]
     knots = [x for x, _ in axes]
     precisions = [precision for _, precision in axes]
-    return Interpolation(InterpolantND(knots, values, kernel, bcs, orders, precisions), n_dims)
+    core = InterpolantND(knots, values, kernel, bcs, orders, precisions, periods)
+    return Interpolation(core, n_dims)
 
 
 def _real_array(data, name, hint=""):
@@ -173,6 +184,23 @@ def _per_axis_bcs(bc, n_dims):
     if len(bc) == n_dims and all(len(pair) == 2 for pair in bc):
         return [tuple(pair) for pair in bc]
     raise ValueError(f"bc must be a name, a (left, right) pair, or {n_dims} such pairs")
+
+
+def _per_axis_periods(period, bcs):
+    # one period or None for every axis, or one per axis
+    n_dims = len(bcs)
+    if period is None or np.ndim(period) == 0:
+        periods = [period] * n_dims
+    else:
+        periods = list(period)
+        if len(periods) != n_dims:
+            raise ValueError(f"period must be one length, or {n_dims} (one per axis, or None)")
+    # a period needs a periodic axis
+    for axis, (length, pair) in enumerate(zip(periods, bcs)):
+        if length is not None and "periodic" not in pair:
+            raise ValueError(f"a period is given for axis {axis}, which is not periodic: set "
+                             'bc="periodic" there')
+    return [None if length is None else float(length) for length in periods]
 
 
 def _per_axis_orders(derivative, n_dims):

@@ -73,9 +73,10 @@ impl InterpolantND {
     /// one (left, right) pair of boundary conditions per axis, and one order per axis: 0 for
     /// values, positive for derivatives, −m for the m-fold integral (anchored at zero, with all
     /// lower integrals, at the axis's first knot). `precisions` holds the relative rounding of the
-    /// type each axis's knots were given in, double precision if left out.
+    /// type each axis's knots were given in, double precision if left out. `periods` holds the
+    /// length after which periodic data repeat along each axis, None for the width of the data.
     #[new]
-    #[pyo3(signature = (knots, values, kernel, bcs, derivatives, precisions=None))]
+    #[pyo3(signature = (knots, values, kernel, bcs, derivatives, precisions=None, periods=None))]
     fn new(
         knots: Vec<PyReadonlyArray1<'_, f64>>,
         values: PyReadonlyArrayDyn<'_, f64>,
@@ -83,6 +84,7 @@ impl InterpolantND {
         bcs: Vec<(String, String)>,
         derivatives: Vec<i32>,
         precisions: Option<Vec<f64>>,
+        periods: Option<Vec<Option<f64>>>,
     ) -> PyResult<Self> {
         let values = values.as_array();
         let shape: Vec<usize> = values.shape().to_vec();
@@ -100,10 +102,12 @@ impl InterpolantND {
             )));
         }
         let precisions = precisions.unwrap_or_else(|| vec![f64::EPSILON; n_dims]);
-        if precisions.len() != n_dims {
+        let periods = periods.unwrap_or_else(|| vec![None; n_dims]);
+        if precisions.len() != n_dims || periods.len() != n_dims {
             return Err(PyValueError::new_err(format!(
-                "{n_dims}-dimensional data need {n_dims} precisions, got {}",
-                precisions.len()
+                "{n_dims}-dimensional data need {n_dims} precisions and periods, got {} and {}",
+                precisions.len(),
+                periods.len()
             )));
         }
 
@@ -165,12 +169,14 @@ impl InterpolantND {
         }
 
         // The boundary conditions, and the extended coefficients
-        let bcs = bcs
-            .iter()
-            .map(|(l, r)| Ok((Boundary::parse(l)?, Boundary::parse(r)?)))
-            .collect::<Result<Vec<_>, String>>()
-            .map_err(|e| PyValueError::new_err(e))?;
-        let c = coefficients::extended_coefficients_nd(values.view(), kernel, &bcs)
+        let mut boundaries: Vec<(Boundary, Boundary)> = Vec::with_capacity(n_dims);
+        for (d, (left, right)) in bcs.iter().enumerate() {
+            // an error message that names the axis
+            let on_axis = |e: String| PyValueError::new_err(format!("axis {d}: {e}"));
+            let spacings = grids[d].period_in_spacings(periods[d]).map_err(on_axis)?;
+            boundaries.push(Boundary::parse_pair(left, right, spacings).map_err(on_axis)?);
+        }
+        let c = coefficients::extended_coefficients_nd(values.view(), kernel, &boundaries)
             .map_err(|e| PyValueError::new_err(e))?;
         let lens: Vec<usize> = c.shape().to_vec();
         // `iter` visits the elements in C order whatever the memory layout, so the flat vector

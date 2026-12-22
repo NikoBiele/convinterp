@@ -73,6 +73,10 @@ The data are extended beyond each boundary by extrapolation: `bc="detect"` (the 
 polynomial extrapolation where the data near the boundary allow it and linear otherwise. You can
 also choose `"poly"`, `"linear"` or `"quadratic"`, separately for each side and each axis.
 
+For periodic data, `bc="periodic"` keeps the kernel's full accuracy up to the ends. The data then
+cover one period, with the first value repeated as the last. If they cover more than one period,
+give its length as `period`.
+
 ## Citing
 
 If you use convinterp in your work, please cite it:

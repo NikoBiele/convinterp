@@ -62,26 +62,32 @@ fn kernel_weights(kernel: &str, order: i32, tau: f64) -> PyResult<Vec<f64>> {
 
 /// Python-visible (for testing): the data values extended by ghost values beyond each boundary,
 /// for `kernel` and the boundary conditions `bc_left` and `bc_right` ("poly", "linear",
-/// "quadratic" or "detect").
+/// "quadratic", "detect" or "periodic"). `period` is the period in grid spacings, the width of the
+/// data if left out.
 #[pyfunction]
+#[pyo3(signature = (values, kernel, bc_left, bc_right, period=None))]
 fn extended_coefficients<'py>(
     py: Python<'py>,
     values: PyReadonlyArray1<'py, f64>,
     kernel: &str,
     bc_left: &str,
     bc_right: &str,
+    period: Option<usize>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let values = values.as_slice()?;
+    let period = period.unwrap_or(values.len().saturating_sub(1));
     // Parse the boundary conditions; an unknown name becomes a Python ValueError
-    let left = coefficients::Boundary::parse(bc_left).map_err(|e| PyValueError::new_err(e))?;
-    let right = coefficients::Boundary::parse(bc_right).map_err(|e| PyValueError::new_err(e))?;
-    let c = coefficients::extended_coefficients(values.as_slice()?, kernel, left, right)
+    let (left, right) = coefficients::Boundary::parse_pair(bc_left, bc_right, period)
+        .map_err(|e| PyValueError::new_err(e))?;
+    let c = coefficients::extended_coefficients(values, kernel, left, right)
         .map_err(|e| PyValueError::new_err(e))?;
     Ok(c.into_pyarray(py))
 }
 
 /// Python-visible (for testing): the N-D data array extended by ghost values beyond each
 /// boundary of every axis, for `kernel` and one (left, right) pair of boundary condition names
-/// per axis, e.g. [("poly", "poly"), ("detect", "linear")] for 2D data.
+/// per axis, e.g. [("poly", "poly"), ("detect", "linear")] for 2D data. The period of a periodic
+/// axis is the width of the data.
 #[pyfunction]
 fn extended_coefficients_nd<'py>(
     py: Python<'py>,
@@ -89,14 +95,19 @@ fn extended_coefficients_nd<'py>(
     kernel: &str,
     bcs: Vec<(String, String)>,
 ) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
-    // Parse every pair; `collect` into a Result stops at the first unknown name
+    // `as_array` gives a view of the NumPy array (any number of dimensions), without copying
+    let values = values.as_array();
+    // Parse the pair of every axis (`zip` stops at the shorter list, and a wrong number of pairs
+    // is refused below); `collect` into a Result stops at the first unknown name
     let bcs = bcs
         .iter()
-        .map(|(l, r)| Ok((coefficients::Boundary::parse(l)?, coefficients::Boundary::parse(r)?)))
+        .zip(values.shape())
+        .map(|((left, right), &n)| {
+            coefficients::Boundary::parse_pair(left, right, n.saturating_sub(1))
+        })
         .collect::<Result<Vec<_>, String>>()
         .map_err(|e| PyValueError::new_err(e))?;
-    // `as_array` gives a view of the NumPy array (any number of dimensions), without copying
-    let c = coefficients::extended_coefficients_nd(values.as_array(), kernel, &bcs)
+    let c = coefficients::extended_coefficients_nd(values, kernel, &bcs)
         .map_err(|e| PyValueError::new_err(e))?;
     Ok(c.into_pyarray(py))
 }

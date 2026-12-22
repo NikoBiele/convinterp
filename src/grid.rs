@@ -11,8 +11,9 @@ pub struct UniformGrid {
     /// The first and the last knot
     pub first: f64,
     pub last: f64,
-    /// The spacing of the knots
+    /// The spacing of the knots, and the number of spacings from the first knot to the last
     pub h: f64,
+    pub spacings: usize,
     /// Points up to this distance outside the grid count as inside: they are there by rounding
     margin: f64,
 }
@@ -56,7 +57,39 @@ impl UniformGrid {
                 return Err("knots must be uniformly spaced".to_string());
             }
         }
-        Ok(UniformGrid { first, last, h, margin })
+        Ok(UniformGrid { first, last, h, spacings: n - 1, margin })
+    }
+
+    /// The period of the data as a number of grid spacings: `period` is its length in the units of
+    /// the knots, or None for the width of the data. Returns an error message unless it is a
+    /// whole number of spacings, to within rounding, and at most the width of the data.
+    pub fn period_in_spacings(&self, period: Option<f64>) -> Result<usize, String> {
+        let Some(period) = period else {
+            return Ok(self.spacings);
+        };
+        if !(period.is_finite() && period > 0.0) {
+            return Err(format!("the period must be a positive length, got {period}"));
+        }
+        // what rounding explains: of both end knots, and of the period itself, which is at most
+        // twice the largest knot
+        let tolerance = 1e-8 * self.h + 4.0 * self.margin;
+        let width = self.last - self.first;
+        if period > width + tolerance {
+            return Err(format!(
+                "the period {period} is longer than the data, which span {width}: the data must \
+                 cover at least one period"
+            ));
+        }
+        let count = (period / self.h).round();
+        if count < 1.0 || (period - count * self.h).abs() > tolerance {
+            return Err(format!(
+                "the period {period} is not a whole number of grid spacings: the spacing is {}, \
+                 so period / spacing = {}",
+                self.h,
+                period / self.h
+            ));
+        }
+        Ok(count as usize)
     }
 
     /// Whether the point x lies outside the grid by more than rounding. False for NaN, so that a

@@ -17,19 +17,41 @@ pub enum Boundary {
     Quadratic,
     /// Polynomial if the data near the boundary allow it, otherwise linear
     Detect,
+    /// Copies of the data one period away, the period in grid spacings
+    Periodic(usize),
 }
 
 impl Boundary {
-    /// Parse a boundary condition name: "poly", "linear", "quadratic" or "detect".
-    /// Returns an error message for anything else.
-    pub fn parse(name: &str) -> Result<Boundary, String> {
+    /// Parse the boundary condition names of the two ends of an axis. `period` is the period in
+    /// grid spacings, used by "periodic", which must be given for both ends. Returns an error
+    /// message for anything else.
+    pub fn parse_pair(
+        left: &str,
+        right: &str,
+        period: usize,
+    ) -> Result<(Boundary, Boundary), String> {
+        let pair = (Boundary::parse(left, period)?, Boundary::parse(right, period)?);
+        if (left == "periodic") != (right == "periodic") {
+            return Err(
+                "\"periodic\" must be given for both ends of an axis: the ghost values of each \
+                 end are copies of the data further in"
+                    .to_string(),
+            );
+        }
+        Ok(pair)
+    }
+
+    /// Parse one boundary condition name: "poly", "linear", "quadratic", "detect" or "periodic"
+    fn parse(name: &str, period: usize) -> Result<Boundary, String> {
         match name {
             "poly" => Ok(Boundary::Poly),
             "linear" => Ok(Boundary::Linear),
             "quadratic" => Ok(Boundary::Quadratic),
             "detect" => Ok(Boundary::Detect),
+            "periodic" => Ok(Boundary::Periodic(period)),
             _ => Err(format!(
-                "unknown boundary condition {name:?} (expected poly, linear, quadratic or detect)"
+                "unknown boundary condition {name:?} (expected poly, linear, quadratic, detect or \
+                 periodic)"
             )),
         }
     }
@@ -125,6 +147,11 @@ fn fill_ghosts(
     left: Boundary,
     right: Boundary,
 ) -> Result<(), String> {
+    // periodic at both ends (`Boundary::parse_pair` allows no other combination)
+    if let Boundary::Periodic(period) = left {
+        return fill_ghosts_periodic(line, n, n_ghost, period);
+    }
+
     let ns = poly.cols; // data values the polynomial extrapolation uses
     let few_points = n < ns;
     let eqs = n_ghost + 1;
@@ -160,6 +187,30 @@ fn fill_ghosts(
     for j in 1..=n_ghost {
         // ghost j lies j positions right of the last data value; nearest data value first
         line[n_ghost + n - 1 + j] = ghost_value(g, j, |d| raw[m - 1 - d]);
+    }
+    Ok(())
+}
+
+/// Fill the ghost values at both ends of one line with periodic data (Julia:
+/// fill_ghost_points_periodic!): every ghost value is a copy of the nearest data value a whole
+/// number of periods further in, so nothing is rounded. `period` is in grid spacings; with
+/// n − 1 the data cover exactly one period, the first value repeated as the last.
+fn fill_ghosts_periodic(
+    line: &mut ArrayViewMut1<'_, f64>,
+    n: usize,
+    n_ghost: usize,
+    period: usize,
+) -> Result<(), String> {
+    if period < 1 || period >= n {
+        return Err(format!("a period of {period} spacings does not fit {n} values"));
+    }
+    let (first, last) = (n_ghost, n_ghost + n - 1); // positions of the first and last data value
+    for j in 1..=n_ghost {
+        // steps into the data, from either end, of the value that ghost j copies: −j modulo the
+        // period
+        let inward = (period - j % period) % period;
+        line[first - j] = line[first + inward];
+        line[last + j] = line[last - inward];
     }
     Ok(())
 }
