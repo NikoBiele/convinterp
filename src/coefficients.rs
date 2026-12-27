@@ -15,9 +15,9 @@ pub enum Boundary {
     Linear,
     /// Quadratic extrapolation
     Quadratic,
-    /// Polynomial if the data near the boundary allow it, otherwise linear. The polynomial is of a
-    /// higher degree than the kernel reproduces, so that on fine grids the boundary is as accurate
-    /// as the interior
+    /// Polynomial if the data near the boundary allow it, otherwise linear. With enough data
+    /// values, the polynomial is of a higher degree than the kernel reproduces, so that the error
+    /// of the ghost values vanishes faster than the error of the kernel itself
     Detect,
     /// Copies of the data one period away, the period in grid spacings
     Periodic(usize),

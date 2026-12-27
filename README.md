@@ -8,11 +8,12 @@ convinterp is a port of the Julia package
 [ConvolutionInterpolations.jl](https://github.com/NikoBiele/ConvolutionInterpolations.jl), by the
 same author, and is tested against it.
 
-**Documentation: [convinterp.org](https://convinterp.org)**, with a user guide and accuracy and
-speed comparisons with SciPy.
+**Documentation: [convinterp.org](https://convinterp.org)**, with a page for each capability and
+accuracy and speed comparisons with SciPy.
 
 **Status: alpha.** Interpolation, derivatives and integrals on uniform grids work in any
-dimension. Scattered data are coming.
+dimension. The [feature matrix](https://convinterp.org/features.html) compares the port with the
+Julia package.
 
 ## Installation
 
@@ -62,17 +63,20 @@ print(itp2(xs, ys).shape)                               # (3, 4)
 
 | kernel | order of accuracy | highest derivative | highest integral |
 |---|---|---|---|
-| `"a0"` | nearest neighbour | none | 2 |
-| `"a1"` | linear | none | 2 |
-| `"a3"`, `"a4"`, `"a5"`, `"a7"` | cubic and higher | 1 | 4 |
-| `"b5"`, `"b7"`, `"b9"`, `"b11"`, `"b13"` | high order | 3 to 5 | 6 to 8 |
+| `"a0"` (nearest neighbour) | 1 | none | 2 |
+| `"a1"` (linear) | 2 | none | 2 |
+| `"a3"`, `"a5"`, `"a7"` | 3 | 1 | 4 |
+| `"a4"` | 4 | 1 | 4 |
+| `"b5"` | 6 | 3 | 6 |
+| `"b7"`, `"b9"`, `"b11"`, `"b13"` | 7 | 5 | 8 |
 
 ## Boundary conditions
 
 The data are extended beyond each boundary by extrapolation: `bc="detect"` (the default) uses
-polynomial extrapolation where the data near the boundary allow it and linear otherwise. On smooth
-data and fine grids, the interpolant is then as accurate at the ends as in the interior. You can
-also choose `"poly"`, `"linear"` or `"quadratic"`, separately for each side and each axis.
+polynomial extrapolation where the data near the boundary allow it and linear otherwise. For smooth
+data this keeps the kernel's order of accuracy up to the ends, though the error there can be larger
+than in the interior. You can also choose `"poly"`, `"linear"` or `"quadratic"`, separately for each
+side and each axis.
 
 For periodic data, `bc="periodic"` keeps the kernel's full accuracy up to the ends. The data then
 cover one period, with the first value repeated as the last. If they cover more than one period,

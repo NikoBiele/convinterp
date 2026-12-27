@@ -8,8 +8,8 @@ authors:
     orcid: "https://orcid.org/0009-0005-4385-6444"
 abstract: >-
   convinterp interpolates data on uniform grids in any number of dimensions, and differentiates
-  and integrates the interpolant exactly, with piecewise-polynomial convolution kernels of up to
-  7th-order accuracy, evaluated in a compiled Rust core. It is a port of the Julia package
+  and integrates the interpolant analytically, with piecewise-polynomial convolution kernels of
+  up to 7th-order accuracy, evaluated in a compiled Rust core. It is a port of the Julia package
   ConvolutionInterpolations.jl by the same author, and is tested against it.
 license: MIT
 version: 0.4.0
