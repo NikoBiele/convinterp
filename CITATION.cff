@@ -12,7 +12,7 @@ abstract: >-
   up to 7th-order accuracy, evaluated in a compiled Rust core. It is a port of the Julia package
   ConvolutionInterpolations.jl by the same author, and is tested against it.
 license: MIT
-version: 0.4.0
+version: 0.5.0
 date-released: 2026-12-27
 doi: "10.5281/zenodo.22972816"
 url: "https://convinterp.org"

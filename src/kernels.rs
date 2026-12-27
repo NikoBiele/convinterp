@@ -3567,7 +3567,7 @@ pub fn poly_ghosts(kernel: &str) -> Option<PolyGhosts> {
         "a5" => Some(PolyGhosts { narrow: &POLY_GHOST_4, wide: &POLY_GHOST_4 }),
         "a7" => Some(PolyGhosts { narrow: &POLY_GHOST_4, wide: &POLY_GHOST_4 }),
         "b5" => Some(PolyGhosts { narrow: &POLY_GHOST_6, wide: &POLY_GHOST_8 }),
-        "b7" => Some(PolyGhosts { narrow: &POLY_GHOST_8, wide: &POLY_GHOST_8 }),
+        "b7" => Some(PolyGhosts { narrow: &POLY_GHOST_8, wide: &POLY_GHOST_9 }),
         "b9" => Some(PolyGhosts { narrow: &POLY_GHOST_8, wide: &POLY_GHOST_9 }),
         "b11" => Some(PolyGhosts { narrow: &POLY_GHOST_8, wide: &POLY_GHOST_9 }),
         "b13" => Some(PolyGhosts { narrow: &POLY_GHOST_8, wide: &POLY_GHOST_9 }),

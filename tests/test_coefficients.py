@@ -26,7 +26,7 @@ def test_poly_reproduces_polynomials():
 
 @pytest.mark.parametrize("kernel, narrow, wide", [
     ("a3", 4, 4), ("a4", 4, 6), ("a5", 4, 4), ("a7", 4, 4), ("b5", 6, 8),
-    ("b7", 8, 8), ("b9", 8, 9), ("b11", 8, 9), ("b13", 8, 9),
+    ("b7", 8, 9), ("b9", 8, 9), ("b11", 8, 9), ("b13", 8, 9),
 ])
 def test_poly_and_detect_widths(kernel, narrow, wide):
     # The ghost values of "poly" read `narrow` data values and those of "detect" read `wide`, so
