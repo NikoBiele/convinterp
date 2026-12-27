@@ -15,7 +15,8 @@ const CI = ConvolutionInterpolations
 const MAX_DERIVATIVE = CI._max_derivative_uniform
 # Kernels with polynomial columns (:a0 is piecewise constant, handled separately in Rust)
 const KERNELS = (:a1, :a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11, :b13)
-# Kernels with ghost points (:a0 and :a1 have none) and their polynomial ghost matrices
+# Kernels with ghost points (:a0 and :a1 have none). How many data values the polynomial ghost
+# matrices of each one read is in the Julia package's GHOST_WIDTHS
 const GHOST_KERNELS = (:a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11, :b13)
 
 # Every exported order of a kernel: integral orders −m down to the Julia package's highest
@@ -173,8 +174,9 @@ open(ARGS[1], "w") do io
     # ---- ghost-point matrices ----------------------------------------------------------------
     println(io)
     println(io, "// Ghost-point matrices of the boundary conditions. Row j gives the weights of the first")
-    println(io, "// `cols` data values next to a boundary (mean-centered, nearest first) for the j-th ghost")
-    println(io, "// point beyond that boundary. Only the first eqs - 1 rows are used.")
+    println(io, "// `cols` data values next to a boundary (nearest first) for the j-th ghost point beyond that")
+    println(io, "// boundary. Only the first eqs - 1 rows are used. A matrix that reads `cols` values is exact")
+    println(io, "// for polynomials up to degree cols - 1, whatever the kernel.")
     println(io)
     println(io, "pub struct GhostMatrix {")
     println(io, "    /// Number of ghost points the matrix provides")
@@ -186,15 +188,27 @@ open(ARGS[1], "w") do io
     println(io, "}")
     write_ghost_matrix(io, "LINEAR_GHOST", CI.LINEAR_GHOST_MATRIX)
     write_ghost_matrix(io, "QUADRATIC_GHOST", CI.QUADRATIC_GHOST_MATRIX)
-    for kernel in GHOST_KERNELS
-        write_ghost_matrix(io, uppercase(string(kernel)) * "_POLY_GHOST", CI.POLYNOMIAL_GHOST_COEFFS[kernel])
+    widths = [CI.GHOST_WIDTHS[kernel] for kernel in GHOST_KERNELS]            # (narrow, wide) of every kernel
+    for width in sort(unique(vcat(first.(widths), last.(widths))))           # one matrix per width in use
+        write_ghost_matrix(io, "POLY_GHOST_$width", CI.GHOST_MATRICES[width])
     end
     println(io)
-    println(io, "/// The polynomial ghost matrix of a kernel, if it has ghost points")
-    println(io, "pub fn poly_ghost_matrix(kernel: &str) -> Option<&'static GhostMatrix> {")
+    println(io, "/// The two polynomial ghost matrices of a kernel (Julia: GHOST_WIDTHS)")
+    println(io, "#[derive(Clone, Copy)]")
+    println(io, "pub struct PolyGhosts {")
+    println(io, "    /// For \"poly\": wide enough to keep the order of the kernel up to the boundary. The test of")
+    println(io, "    /// \"detect\" looks at differences of this order")
+    println(io, "    pub narrow: &'static GhostMatrix,")
+    println(io, "    /// For \"detect\", where the data pass its test and there are enough values: the error of the")
+    println(io, "    /// ghost values then vanishes faster than the error of the kernel itself")
+    println(io, "    pub wide: &'static GhostMatrix,")
+    println(io, "}")
+    println(io)
+    println(io, "/// The polynomial ghost matrices of a kernel, if it has ghost points")
+    println(io, "pub fn poly_ghosts(kernel: &str) -> Option<PolyGhosts> {")
     println(io, "    match kernel {")
-    for kernel in GHOST_KERNELS
-        println(io, "        \"$kernel\" => Some(&$(uppercase(string(kernel)))_POLY_GHOST),")
+    for (kernel, (narrow, wide)) in zip(GHOST_KERNELS, widths)
+        println(io, "        \"$kernel\" => Some(PolyGhosts { narrow: &POLY_GHOST_$narrow, wide: &POLY_GHOST_$wide }),")
     end
     println(io, "        _ => None,")
     println(io, "    }")

@@ -3,7 +3,7 @@
 
 use numpy::ndarray::{ArrayD, ArrayViewD, ArrayViewMut1, Axis, IxDyn, Slice};
 
-use crate::kernels::{self, GhostMatrix};
+use crate::kernels::{self, GhostMatrix, PolyGhosts};
 
 /// Boundary condition at one end of the data.
 /// `#[derive(...)]` asks the compiler to generate standard behaviour: copying, printing, comparing.
@@ -15,7 +15,9 @@ pub enum Boundary {
     Linear,
     /// Quadratic extrapolation
     Quadratic,
-    /// Polynomial if the data near the boundary allow it, otherwise linear
+    /// Polynomial if the data near the boundary allow it, otherwise linear. The polynomial is of a
+    /// higher degree than the kernel reproduces, so that on fine grids the boundary is as accurate
+    /// as the interior
     Detect,
     /// Copies of the data one period away, the period in grid spacings
     Periodic(usize),
@@ -85,8 +87,8 @@ pub fn extended_coefficients(
         return Ok(c); // :a0 and :a1 need no ghost values
     }
 
-    let poly = kernels::poly_ghost_matrix(kernel)
-        .ok_or_else(|| format!("no polynomial ghost matrix for kernel {kernel:?}"))?;
+    let poly = kernels::poly_ghosts(kernel)
+        .ok_or_else(|| format!("no polynomial ghost matrices for kernel {kernel:?}"))?;
     // the vector seen as a 1D array view, so the same line routine serves 1D and N-D
     let mut line = ArrayViewMut1::from(&mut c[..]);
     fill_ghosts(&mut line, n, n_ghost, poly, left, right)?;
@@ -123,8 +125,8 @@ pub fn extended_coefficients_nd(
         return Ok(c); // :a0 and :a1 need no ghost values
     }
 
-    let poly = kernels::poly_ghost_matrix(kernel)
-        .ok_or_else(|| format!("no polynomial ghost matrix for kernel {kernel:?}"))?;
+    let poly = kernels::poly_ghosts(kernel)
+        .ok_or_else(|| format!("no polynomial ghost matrices for kernel {kernel:?}"))?;
     for (axis, &(left, right)) in bcs.iter().enumerate() {
         let n = data_shape[axis];
         // `lanes_mut` visits every line of the array along `axis`, as a mutable 1D view
@@ -143,7 +145,7 @@ fn fill_ghosts(
     line: &mut ArrayViewMut1<'_, f64>,
     n: usize,
     n_ghost: usize,
-    poly: &'static GhostMatrix,
+    poly: PolyGhosts,
     left: Boundary,
     right: Boundary,
 ) -> Result<(), String> {
@@ -152,10 +154,10 @@ fn fill_ghosts(
         return fill_ghosts_periodic(line, n, n_ghost, period);
     }
 
-    let ns = poly.cols; // data values the polynomial extrapolation uses
-    let few_points = n < ns;
+    let ns = poly.narrow.cols; // data values the narrow polynomial matrix uses
     let eqs = n_ghost + 1;
-    // number of values next to each boundary that are read: the detect test needs ns + 3
+    // number of values next to each boundary that are read: the detect test needs ns + 3, which
+    // also covers the wide matrix
     let m = n.min((ns + 3).max(eqs));
 
     // ---- left boundary: the first m values, nearest to the boundary first ----
@@ -163,7 +165,7 @@ fn fill_ghosts(
     // a mean-centered copy, for the :detect test only
     let mut centered = raw.clone();
     center(&mut centered);
-    let g = choose_matrix(poly, left, few_points, &centered, 0, 1);
+    let g = choose_matrix(poly, left, n, &centered, 0, 1);
     // the matrix reads g.cols values next to the boundary; with fewer data values along this
     // line (e.g. :quadratic with 2 values) it cannot be applied, as in Julia
     // (fill_ghost_points_polynomial!)
@@ -179,7 +181,7 @@ fn fill_ghosts(
     let raw: Vec<f64> = (0..m).map(|d| line[n_ghost + n - m + d]).collect();
     let mut centered = raw.clone();
     center(&mut centered);
-    let g = choose_matrix(poly, right, few_points, &centered, m - 1, -1);
+    let g = choose_matrix(poly, right, n, &centered, m - 1, -1);
     // the same check for the right boundary, whose condition may differ from the left one
     if g.cols > m {
         return Err(format!("boundary condition needs {} values along the line, got {m}", g.cols));
@@ -259,34 +261,35 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
     (s, (a - (s - z)) + (b - z))
 }
 
-/// The ghost matrix for one boundary: the kernel's polynomial matrix if the boundary condition
-/// asks for it (and :detect accepts it), otherwise the linear or quadratic matrix
+/// The ghost matrix for one boundary of a line with n data values: the narrow polynomial matrix
+/// for :poly, the wide one for :detect if the data pass its test (the narrow one if there are too
+/// few values for the wide), otherwise the linear or quadratic matrix
 fn choose_matrix(
-    poly: &'static GhostMatrix,
+    poly: PolyGhosts,
     bc: Boundary,
-    few_points: bool,
+    n: usize,
     y: &[f64],
     base: usize,
     step: isize,
 ) -> &'static GhostMatrix {
-    let use_poly = !few_points
-        && match bc {
-            Boundary::Poly => true,
-            Boundary::Detect => accept_polynomial(y, base, step, poly.cols),
-            _ => false,
-        };
-    if use_poly {
-        poly
-    } else {
-        match bc {
-            Boundary::Quadratic => &kernels::QUADRATIC_GHOST,
-            _ => &kernels::LINEAR_GHOST, // :linear, and the fallback of :poly and :detect
+    match bc {
+        Boundary::Quadratic => &kernels::QUADRATIC_GHOST,
+        Boundary::Poly if n >= poly.narrow.cols => poly.narrow,
+        // the test looks at differences of the narrow matrix's order, whichever matrix is used
+        Boundary::Detect if accept_polynomial(y, base, step, poly.narrow.cols) => {
+            if n >= poly.wide.cols {
+                poly.wide
+            } else {
+                poly.narrow
+            }
         }
+        _ => &kernels::LINEAR_GHOST, // :linear, and the fallback of :poly and :detect
     }
 }
 
-/// The :detect test: accept polynomial extrapolation of degree k − 1 when the k-th differences of
-/// the centered data stay below the local data range (Julia: bc_accept_polynomial)
+/// The :detect test: accept polynomial extrapolation when the k-th differences of the centered
+/// data, with k the number of values the narrow matrix reads, stay below the local data range
+/// (Julia: bc_accept_polynomial)
 fn accept_polynomial(y: &[f64], base: usize, step: isize, k: usize) -> bool {
     let n_avail = y.len();
     if n_avail < k + 1 {

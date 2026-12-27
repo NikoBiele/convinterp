@@ -70,7 +70,8 @@ print(itp2(xs, ys).shape)                               # (3, 4)
 ## Boundary conditions
 
 The data are extended beyond each boundary by extrapolation: `bc="detect"` (the default) uses
-polynomial extrapolation where the data near the boundary allow it and linear otherwise. You can
+polynomial extrapolation where the data near the boundary allow it and linear otherwise. On smooth
+data and fine grids, the interpolant is then as accurate at the ends as in the interior. You can
 also choose `"poly"`, `"linear"` or `"quadratic"`, separately for each side and each axis.
 
 For periodic data, `bc="periodic"` keeps the kernel's full accuracy up to the ends. The data then

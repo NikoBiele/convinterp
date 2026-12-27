@@ -66,9 +66,11 @@ def convolution_interpolation(knots, values, kernel="auto", bc="detect", derivat
         dimensions use narrower kernels).
     bc : str, (str, str), or sequence of (str, str), default "detect"
         Boundary conditions: one for every boundary, one (left, right) pair for every axis, or
-        one (left, right) pair per axis. Each is "poly" (polynomial extrapolation), "linear",
-        "quadratic", "detect" (polynomial where the data allow it, otherwise linear), or
-        "periodic" (the data repeat, see `period`; given for both ends of an axis).
+        one (left, right) pair per axis. Each is "detect" (polynomial extrapolation where the data
+        near the end are smooth, otherwise linear), "poly" (always polynomial; for "a4", "b5",
+        "b9", "b11" and "b13" of a lower degree than "detect" uses, which for "a4" and "b5" gives
+        a larger error at the ends), "linear", "quadratic", or "periodic" (the data repeat, see
+        `period`; given for both ends of an axis).
     derivative : int or sequence of int, default 0
         Derivative order: one order for every axis, or one per axis. 0 is the interpolant
         itself, 1 its first derivative, and so on. A negative order −m is the m-fold integral

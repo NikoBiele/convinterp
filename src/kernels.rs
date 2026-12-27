@@ -3439,8 +3439,9 @@ pub fn anchor_table(kernel: &str, m: i32) -> Option<&'static AnchorTable> {
 }
 
 // Ghost-point matrices of the boundary conditions. Row j gives the weights of the first
-// `cols` data values next to a boundary (mean-centered, nearest first) for the j-th ghost
-// point beyond that boundary. Only the first eqs - 1 rows are used.
+// `cols` data values next to a boundary (nearest first) for the j-th ghost point beyond that
+// boundary. Only the first eqs - 1 rows are used. A matrix that reads `cols` values is exact
+// for polynomials up to degree cols - 1, whatever the kernel.
 
 pub struct GhostMatrix {
     /// Number of ghost points the matrix provides
@@ -3483,48 +3484,24 @@ pub const QUADRATIC_GHOST: GhostMatrix = GhostMatrix {
     ],
 };
 
-pub const A3_POLY_GHOST: GhostMatrix = GhostMatrix {
-    rows: 2,
-    cols: 4,
-    values: &[
-        4.0, -6.0, 4.0, -1.0,
-        10.0, -20.0, 15.0, -4.0,
-    ],
-};
-
-pub const A4_POLY_GHOST: GhostMatrix = GhostMatrix {
-    rows: 3,
-    cols: 4,
-    values: &[
-        4.0, -6.0, 4.0, -1.0,
-        10.0, -20.0, 15.0, -4.0,
-        20.0, -45.0, 36.0, -10.0,
-    ],
-};
-
-pub const A5_POLY_GHOST: GhostMatrix = GhostMatrix {
-    rows: 3,
-    cols: 4,
-    values: &[
-        4.0, -6.0, 4.0, -1.0,
-        10.0, -20.0, 15.0, -4.0,
-        20.0, -45.0, 36.0, -10.0,
-    ],
-};
-
-pub const A7_POLY_GHOST: GhostMatrix = GhostMatrix {
-    rows: 4,
+pub const POLY_GHOST_4: GhostMatrix = GhostMatrix {
+    rows: 9,
     cols: 4,
     values: &[
         4.0, -6.0, 4.0, -1.0,
         10.0, -20.0, 15.0, -4.0,
         20.0, -45.0, 36.0, -10.0,
         35.0, -84.0, 70.0, -20.0,
+        56.0, -140.0, 120.0, -35.0,
+        84.0, -216.0, 189.0, -56.0,
+        120.0, -315.0, 280.0, -84.0,
+        165.0, -440.0, 396.0, -120.0,
+        220.0, -594.0, 540.0, -165.0,
     ],
 };
 
-pub const B5_POLY_GHOST: GhostMatrix = GhostMatrix {
-    rows: 5,
+pub const POLY_GHOST_6: GhostMatrix = GhostMatrix {
+    rows: 9,
     cols: 6,
     values: &[
         6.0, -15.0, 20.0, -15.0, 6.0, -1.0,
@@ -3532,52 +3509,14 @@ pub const B5_POLY_GHOST: GhostMatrix = GhostMatrix {
         56.0, -210.0, 336.0, -280.0, 120.0, -21.0,
         126.0, -504.0, 840.0, -720.0, 315.0, -56.0,
         252.0, -1050.0, 1800.0, -1575.0, 700.0, -126.0,
+        462.0, -1980.0, 3465.0, -3080.0, 1386.0, -252.0,
+        792.0, -3465.0, 6160.0, -5544.0, 2520.0, -462.0,
+        1287.0, -5720.0, 10296.0, -9360.0, 4290.0, -792.0,
+        2002.0, -9009.0, 16380.0, -15015.0, 6930.0, -1287.0,
     ],
 };
 
-pub const B7_POLY_GHOST: GhostMatrix = GhostMatrix {
-    rows: 6,
-    cols: 8,
-    values: &[
-        8.0, -28.0, 56.0, -70.0, 56.0, -28.0, 8.0, -1.0,
-        36.0, -168.0, 378.0, -504.0, 420.0, -216.0, 63.0, -8.0,
-        120.0, -630.0, 1512.0, -2100.0, 1800.0, -945.0, 280.0, -36.0,
-        330.0, -1848.0, 4620.0, -6600.0, 5775.0, -3080.0, 924.0, -120.0,
-        792.0, -4620.0, 11880.0, -17325.0, 15400.0, -8316.0, 2520.0, -330.0,
-        1716.0, -10296.0, 27027.0, -40040.0, 36036.0, -19656.0, 6006.0, -792.0,
-    ],
-};
-
-pub const B9_POLY_GHOST: GhostMatrix = GhostMatrix {
-    rows: 7,
-    cols: 8,
-    values: &[
-        8.0, -28.0, 56.0, -70.0, 56.0, -28.0, 8.0, -1.0,
-        36.0, -168.0, 378.0, -504.0, 420.0, -216.0, 63.0, -8.0,
-        120.0, -630.0, 1512.0, -2100.0, 1800.0, -945.0, 280.0, -36.0,
-        330.0, -1848.0, 4620.0, -6600.0, 5775.0, -3080.0, 924.0, -120.0,
-        792.0, -4620.0, 11880.0, -17325.0, 15400.0, -8316.0, 2520.0, -330.0,
-        1716.0, -10296.0, 27027.0, -40040.0, 36036.0, -19656.0, 6006.0, -792.0,
-        3432.0, -21021.0, 56056.0, -84084.0, 76440.0, -42042.0, 12936.0, -1716.0,
-    ],
-};
-
-pub const B11_POLY_GHOST: GhostMatrix = GhostMatrix {
-    rows: 8,
-    cols: 8,
-    values: &[
-        8.0, -28.0, 56.0, -70.0, 56.0, -28.0, 8.0, -1.0,
-        36.0, -168.0, 378.0, -504.0, 420.0, -216.0, 63.0, -8.0,
-        120.0, -630.0, 1512.0, -2100.0, 1800.0, -945.0, 280.0, -36.0,
-        330.0, -1848.0, 4620.0, -6600.0, 5775.0, -3080.0, 924.0, -120.0,
-        792.0, -4620.0, 11880.0, -17325.0, 15400.0, -8316.0, 2520.0, -330.0,
-        1716.0, -10296.0, 27027.0, -40040.0, 36036.0, -19656.0, 6006.0, -792.0,
-        3432.0, -21021.0, 56056.0, -84084.0, 76440.0, -42042.0, 12936.0, -1716.0,
-        6435.0, -40040.0, 108108.0, -163800.0, 150150.0, -83160.0, 25740.0, -3432.0,
-    ],
-};
-
-pub const B13_POLY_GHOST: GhostMatrix = GhostMatrix {
+pub const POLY_GHOST_8: GhostMatrix = GhostMatrix {
     rows: 9,
     cols: 8,
     values: &[
@@ -3593,18 +3532,45 @@ pub const B13_POLY_GHOST: GhostMatrix = GhostMatrix {
     ],
 };
 
-/// The polynomial ghost matrix of a kernel, if it has ghost points
-pub fn poly_ghost_matrix(kernel: &str) -> Option<&'static GhostMatrix> {
+pub const POLY_GHOST_9: GhostMatrix = GhostMatrix {
+    rows: 9,
+    cols: 9,
+    values: &[
+        9.0, -36.0, 84.0, -126.0, 126.0, -84.0, 36.0, -9.0, 1.0,
+        45.0, -240.0, 630.0, -1008.0, 1050.0, -720.0, 315.0, -80.0, 9.0,
+        165.0, -990.0, 2772.0, -4620.0, 4950.0, -3465.0, 1540.0, -396.0, 45.0,
+        495.0, -3168.0, 9240.0, -15840.0, 17325.0, -12320.0, 5544.0, -1440.0, 165.0,
+        1287.0, -8580.0, 25740.0, -45045.0, 50050.0, -36036.0, 16380.0, -4290.0, 495.0,
+        3003.0, -20592.0, 63063.0, -112112.0, 126126.0, -91728.0, 42042.0, -11088.0, 1287.0,
+        6435.0, -45045.0, 140140.0, -252252.0, 286650.0, -210210.0, 97020.0, -25740.0, 3003.0,
+        12870.0, -91520.0, 288288.0, -524160.0, 600600.0, -443520.0, 205920.0, -54912.0, 6435.0,
+        24310.0, -175032.0, 556920.0, -1.02102e6, 1.1781e6, -875160.0, 408408.0, -109395.0, 12870.0,
+    ],
+};
+
+/// The two polynomial ghost matrices of a kernel (Julia: GHOST_WIDTHS)
+#[derive(Clone, Copy)]
+pub struct PolyGhosts {
+    /// For "poly": wide enough to keep the order of the kernel up to the boundary. The test of
+    /// "detect" looks at differences of this order
+    pub narrow: &'static GhostMatrix,
+    /// For "detect", where the data pass its test and there are enough values: the error of the
+    /// ghost values then vanishes faster than the error of the kernel itself
+    pub wide: &'static GhostMatrix,
+}
+
+/// The polynomial ghost matrices of a kernel, if it has ghost points
+pub fn poly_ghosts(kernel: &str) -> Option<PolyGhosts> {
     match kernel {
-        "a3" => Some(&A3_POLY_GHOST),
-        "a4" => Some(&A4_POLY_GHOST),
-        "a5" => Some(&A5_POLY_GHOST),
-        "a7" => Some(&A7_POLY_GHOST),
-        "b5" => Some(&B5_POLY_GHOST),
-        "b7" => Some(&B7_POLY_GHOST),
-        "b9" => Some(&B9_POLY_GHOST),
-        "b11" => Some(&B11_POLY_GHOST),
-        "b13" => Some(&B13_POLY_GHOST),
+        "a3" => Some(PolyGhosts { narrow: &POLY_GHOST_4, wide: &POLY_GHOST_4 }),
+        "a4" => Some(PolyGhosts { narrow: &POLY_GHOST_4, wide: &POLY_GHOST_6 }),
+        "a5" => Some(PolyGhosts { narrow: &POLY_GHOST_4, wide: &POLY_GHOST_4 }),
+        "a7" => Some(PolyGhosts { narrow: &POLY_GHOST_4, wide: &POLY_GHOST_4 }),
+        "b5" => Some(PolyGhosts { narrow: &POLY_GHOST_6, wide: &POLY_GHOST_8 }),
+        "b7" => Some(PolyGhosts { narrow: &POLY_GHOST_8, wide: &POLY_GHOST_8 }),
+        "b9" => Some(PolyGhosts { narrow: &POLY_GHOST_8, wide: &POLY_GHOST_9 }),
+        "b11" => Some(PolyGhosts { narrow: &POLY_GHOST_8, wide: &POLY_GHOST_9 }),
+        "b13" => Some(PolyGhosts { narrow: &POLY_GHOST_8, wide: &POLY_GHOST_9 }),
         _ => None,
     }
 }
